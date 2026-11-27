@@ -10,8 +10,9 @@ const CATS = [
 ];
 const icon = (c) => (CATS.find((x) => x[0] === c) || ["", "🧾"])[1];
 
-const state = { user: null, trip: null, members: {}, expenses: [], tab: "group", groupView: "people", editing: null, channel: null };
+const state = { user: null, trip: null, members: {}, expenses: [], tab: "group", groupView: "people", editing: null, channel: null, report: null };
 let formCat = "Fuel";
+let reportRequest = 0;
 
 /* ---------- helpers ---------- */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
@@ -76,11 +77,103 @@ async function loadTrips() {
   if (error) return toast(error.message);
   $("#myTripsWrap").hidden = !data.length;
   $("#tripList").innerHTML = data.map((t) =>
-    `<button class="trip-item" data-id="${esc(t.id)}">${esc(t.name)} <span>${esc(t.code)}</span></button>`).join("");
+    `<article class="trip-item">
+      <button class="trip-enter" data-trip-action="enter" data-trip-id="${esc(t.id)}">
+        <strong>${esc(t.name)}</strong><span>${esc(t.code)}</span>
+      </button>
+      <div class="trip-actions">
+        <button class="btn small" data-trip-action="report" data-trip-id="${esc(t.id)}">Report</button>
+        <button class="btn small leave-trip-btn" data-trip-action="leave" data-trip-id="${esc(t.id)}">Leave</button>
+      </div>
+    </article>`).join("");
   $("#tripList").onclick = (e) => {
-    const b = e.target.closest(".trip-item"); if (!b) return;
-    openTrip(data.find((t) => t.id === b.dataset.id));
+    const b = e.target.closest("[data-trip-action]"); if (!b) return;
+    const trip = data.find((t) => t.id === b.dataset.tripId);
+    if (!trip) return;
+    if (b.dataset.tripAction === "enter") openTrip(trip);
+    if (b.dataset.tripAction === "report") showTripReport(trip);
+    if (b.dataset.tripAction === "leave") leaveSavedTrip(trip);
   };
+}
+
+async function leaveSavedTrip(trip) {
+  if (!confirm(`Leave "${trip.name}"? Shared trip data and expenses will remain for other members. You can rejoin with its code.`)) return;
+  const { error } = await db.from("members").delete().eq("trip_id", trip.id).eq("user_id", state.user.id);
+  if (error) return toast(error.message);
+  if (localStorage.getItem("ts_last") === trip.id) localStorage.removeItem("ts_last");
+  if (state.report && state.report.trip.id === trip.id) closeTripReport();
+  await loadTrips();
+  toast("You left the trip; shared data remains.");
+}
+
+async function showTripReport(trip) {
+  const request = ++reportRequest;
+  $("#tripReport").hidden = false;
+  $("#reportTitle").textContent = `${trip.name} · Summary report`;
+  $("#reportContent").innerHTML = `<div class="empty">Loading report…</div>`;
+  $("#reportCsvBtn").disabled = true;
+  $("#tripReport").scrollIntoView({ behavior: "smooth", block: "start" });
+  const [membersResult, expensesResult] = await Promise.all([
+    db.from("members").select("user_id,display_name").eq("trip_id", trip.id),
+    db.from("expenses").select("*").eq("trip_id", trip.id).order("created_at", { ascending: false }),
+  ]);
+  if (request !== reportRequest) return;
+  if (membersResult.error || expensesResult.error) {
+    $("#reportContent").innerHTML = `<div class="empty">Could not load this report.</div>`;
+    return toast((membersResult.error || expensesResult.error).message);
+  }
+  const members = Object.fromEntries(membersResult.data.map((m) => [m.user_id, m.display_name]));
+  const expenses = expensesResult.data;
+  state.report = { trip, members, expenses };
+  $("#reportCsvBtn").disabled = !expenses.length;
+  renderTripReport(state.report);
+}
+
+function renderTripReport(report) {
+  const { expenses, members } = report;
+  const s = calculateStats(expenses, members);
+  const groupExpenses = expenses.filter((e) => e.type === "group");
+  const categories = {};
+  expenses.forEach((e) => { categories[e.category] = (categories[e.category] || 0) + toPaise(e.amount); });
+  const transfers = settle(s.rows);
+  const settlementHtml = transfers.length
+    ? transfers.map((t) => {
+      const sentence = t.from.id === state.user.id
+        ? `You owe ${esc(t.to.name)} ${inrPaise(t.amount)}`
+        : t.to.id === state.user.id
+          ? `${esc(t.from.name)} owes you ${inrPaise(t.amount)}`
+          : `${esc(t.from.name)} owes ${esc(t.to.name)} ${inrPaise(t.amount)}`;
+      return `<div class="report-line">${sentence}</div>`;
+    }).join("")
+    : `<div class="report-line muted">All settled ✅</div>`;
+  $("#reportContent").innerHTML = `
+    <div class="stats report-stats">
+      <div class="stat"><small>Group total</small><b>${inrPaise(s.total)}</b></div>
+      <div class="stat mint"><small>My personal total</small><b>${inrPaise(s.personal)}</b></div>
+    </div>
+    <p class="muted privacy-note">Personal expenses are private. This report includes only your own personal entries.</p>
+    <section class="report-section"><h3>Settle up</h3>${settlementHtml}</section>
+    <section class="report-section"><h3>By category</h3>
+      ${Object.keys(categories).length
+        ? Object.entries(categories).sort((a, b) => b[1] - a[1]).map(([category, amount]) =>
+          `<div class="report-line"><span>${esc(category)}</span><b>${inrPaise(amount)}</b></div>`).join("")
+        : `<div class="muted">No expenses yet.</div>`}
+    </section>
+    <section class="report-section"><h3>All visible entries (${expenses.length})</h3>
+      ${expenses.length ? expenses.map((e) => `
+        <article class="report-expense">
+          <div class="report-expense-top"><span>${esc(dFmt(e.created_at))} · ${e.type === "group" ? "Group" : "Personal"}</span><b>${inrPaise(toPaise(e.amount))}</b></div>
+          <div><strong>${esc(e.category)}</strong>${e.cause ? ` · ${esc(e.cause)}` : ""}</div>
+          <small>${e.type === "group" ? `Paid by ${esc(members[e.user_id] || "Former member")}` : "Personal (you)"}${e.location ? ` · ${esc(e.location)}` : ""}</small>
+        </article>`).join("") : `<div class="empty">No expenses yet.</div>`}
+    </section>
+    <p class="muted">${groupExpenses.length} group entries · ${expenses.length - groupExpenses.length} personal entries</p>`;
+}
+
+function closeTripReport() {
+  reportRequest++;
+  state.report = null;
+  $("#tripReport").hidden = true;
 }
 
 function needName() {
@@ -113,6 +206,7 @@ $("#joinBtn").onclick = async () => {
 
 /* ---------- trip ---------- */
 async function openTrip(t) {
+  closeTripReport();
   state.trip = t; state.tab = "group";
   localStorage.setItem("ts_last", t.id);
   $("#home").hidden = true; $("#trip").hidden = false;
@@ -151,22 +245,25 @@ function subscribe() {
 }
 
 /* ---------- calculations ---------- */
-function stats() {
-  const g = state.expenses.filter((e) => e.type === "group");
+function calculateStats(expenses, members) {
+  const g = expenses.filter((e) => e.type === "group");
   const total = g.reduce((s, e) => s + toPaise(e.amount), 0);
   const paid = {};
-  Object.keys(state.members).forEach((id) => (paid[id] = 0));
+  Object.keys(members).forEach((id) => (paid[id] = 0));
   g.forEach((e) => (paid[e.user_id] = (paid[e.user_id] || 0) + toPaise(e.amount)));
   const ids = Object.keys(paid).sort();
   const baseShare = ids.length ? Math.floor(total / ids.length) : 0;
   const remainder = ids.length ? total % ids.length : 0;
-  const personal = state.expenses.filter((e) => e.type === "personal")
+  const personal = expenses.filter((e) => e.type === "personal")
     .reduce((s, e) => s + toPaise(e.amount), 0);
   const rows = ids.map((id, i) => {
     const share = baseShare + (i < remainder ? 1 : 0);
-    return { id, name: state.members[id] || "Former member", paid: paid[id], share, bal: paid[id] - share };
+    return { id, name: members[id] || "Former member", paid: paid[id], share, bal: paid[id] - share };
   });
   return { total, baseShare, remainder, personal, rows, n: ids.length };
+}
+function stats() {
+  return calculateStats(state.expenses, state.members);
 }
 const visible = () => state.expenses.filter((e) => e.type === state.tab);
 
@@ -282,14 +379,107 @@ function renderTable() {
 $("#backBtn").onclick = closeTrip;
 document.querySelectorAll(".tab").forEach((b) => (b.onclick = () => { state.tab = b.dataset.tab; render(); }));
 
-$("#codeBtn").onclick = async () => {
-  const link = `${location.origin}${location.pathname}?code=${state.trip.code}`;
-  const text = `Join my trip "${state.trip.name}" on TripSplit. Code: ${state.trip.code}\n${link}`;
+function inviteDetails() {
+  const url = new URL(location.href);
+  url.search = "";
+  url.hash = "";
+  url.searchParams.set("code", state.trip.code);
+  return {
+    url: url.href,
+    text: `Join my trip "${state.trip.name}" on TripSplit. Code: ${state.trip.code}\n${url.href}`,
+  };
+}
+
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch { /* use the compatibility fallback below */ }
+  }
+  if (typeof document.execCommand !== "function") throw new Error("Clipboard access is unavailable");
+  const input = document.createElement("textarea");
+  input.value = text;
+  input.setAttribute("readonly", "");
+  input.style.position = "fixed";
+  input.style.opacity = "0";
+  document.body.appendChild(input);
   try {
-    if (navigator.share) await navigator.share({ title: "TripSplit", text });
-    else { await navigator.clipboard.writeText(text); toast("Invite copied"); }
-  } catch { /* cancelled */ }
+    input.select();
+    if (!document.execCommand("copy")) throw new Error("Copy command was rejected");
+  } finally {
+    input.remove();
+  }
+}
+
+async function copyInvite() {
+  try {
+    await copyText(inviteDetails().text);
+    toast("Invite link and code copied");
+  } catch {
+    toast("Could not copy. Use Share invite or copy the code manually.");
+  }
+}
+
+$("#codeBtn").onclick = copyInvite;
+$("#shareInviteBtn").onclick = async () => {
+  const invite = inviteDetails();
+  if (!navigator.share) return copyInvite();
+  try {
+    await navigator.share({ title: `Join ${state.trip.name} on TripSplit`, text: invite.text, url: invite.url });
+  } catch (error) {
+    if (error.name !== "AbortError") toast("Could not open the share sheet.");
+  }
 };
+
+function csvCell(value) {
+  let text = String(value ?? "");
+  if (/^\s*[=+\-@]/.test(text)) text = "'" + text;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function paiseDecimal(paise) {
+  const value = Math.abs(paise);
+  return `${paise < 0 ? "-" : ""}${Math.floor(value / 100)}.${String(value % 100).padStart(2, "0")}`;
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function downloadCsv(expenses, members, tripName) {
+  if (!expenses.length) return toast("No expenses to export");
+  const rows = [
+    ["Created at", "Type", "Category", "Description", "Paid by", "Amount (INR)", "Location"],
+    ...expenses.map((e) => [
+      e.created_at,
+      e.type,
+      e.category,
+      e.cause,
+      e.type === "personal" ? "You" : members[e.user_id] || "Former member",
+      paiseDecimal(toPaise(e.amount)),
+      e.location || "",
+    ]),
+  ];
+  const content = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  const stem = String(tripName).trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").replace(/\s+/g, "-") || "trip";
+  downloadBlob(new Blob([content], { type: "text/csv;charset=utf-8" }), `${stem}-expenses.csv`);
+  toast("CSV downloaded");
+}
+
+$("#csvBtn").onclick = () => downloadCsv(state.expenses, state.members, state.trip.name);
+$("#reportCsvBtn").onclick = () => {
+  if (state.report) downloadCsv(state.report.expenses, state.report.members, state.report.trip.name);
+};
+$("#reportCloseBtn").onclick = closeTripReport;
 
 $("#tableWrap").onclick = async (e) => {
   const view = e.target.closest("[data-group-view]");
@@ -470,21 +660,20 @@ function drawBackup(ctx) {
 $("#imgBtn").onclick = async () => {
   if (!visible().length) return toast("Nothing to back up yet");
   const probe = document.createElement("canvas").getContext("2d");
+  if (!probe) return toast("Could not create the backup image");
   const H = drawBackup(probe);
   const c = document.createElement("canvas");
   const dpr = 2; c.width = 1000 * dpr; c.height = H * dpr;
-  const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
+  const ctx = c.getContext("2d");
+  if (!ctx) return toast("Could not create the backup image");
+  ctx.scale(dpr, dpr);
   drawBackup(ctx);
-  c.toBlob(async (blob) => {
-    const fname = `${state.trip.name.replace(/\W+/g, "-")}-${state.tab}-${new Date().toISOString().slice(0, 10)}.png`;
-    const file = new File([blob], fname, { type: "image/png" });
-    try {
-      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: fname }); return; }
-    } catch { return; }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = fname; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    toast("Image saved");
+  c.toBlob((blob) => {
+    if (!blob) return toast("Could not create the backup image");
+    const stem = String(state.trip.name).trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").replace(/\s+/g, "-") || "trip";
+    const filename = `${stem}-${state.tab}-${new Date().toISOString().slice(0, 10)}.png`;
+    downloadBlob(blob, filename);
+    toast("PNG downloaded; check your Downloads.");
   }, "image/png");
 };
 

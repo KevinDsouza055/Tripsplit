@@ -23,16 +23,18 @@ Pick one, all free:
 
 ## 4. Use it
 1. Open the URL on your phone → enter your name → **Create trip**.
-2. Tap the **Code** chip to share the invite (code + link). Friends open the link, enter a name, tap Join.
+2. Tap **Copy invite** (the Code chip) or **Share invite**. Friends open the link, enter a name, and tap Join.
 3. Tap ＋ to add expenses (amount, category, cause, Group/Personal, optional 📍 location). Time is stamped by the server.
 4. **Install:** Android Chrome → ⋮ → Install app. iPhone Safari → Share → Add to Home Screen.
-5. **📸 Save image backup** renders the current tab (Group or Personal) as a PNG: share sheet on phones, download on desktop.
+5. On the home screen, choose **Enter**, **Report**, or **Leave** for a saved trip. Leaving removes your membership; shared trip data remains for other members, and you can rejoin with its code.
+6. **Download PNG backup** saves the current tab (Group or Personal) as a PNG. **Download CSV** saves all expense rows visible to your account for use in a spreadsheet.
+7. A trip's **Report** shows group totals, settlement, category totals, and visible expense details. Personal expenses remain private; the report includes only your own personal entries.
 
 ## Security model
 - Every table has Row Level Security. Only trip members can read a trip's data.
 - Group expenses: any member can view/edit/delete. Personal expenses: visible and editable only by their owner.
 - Clients can't forge `user_id` or `created_at` (column-level grants).
-- Trip codes are 6 chars from a 32-char alphabet (~1 billion combos). Treat the code like a password: share it only with friends. Delete the trip afterwards if you want it closed.
+- Trip codes are 6 chars from a 32-char alphabet (~1 billion combos). Treat the code like a password: share it only with friends.
 - The anon key in `config.js` is public by design.
 
 ## Limits to know

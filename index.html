@@ -41,6 +41,15 @@
     <h2>My trips</h2>
     <div id="tripList"></div>
   </section>
+
+  <section id="tripReport" class="card trip-report" hidden>
+    <div class="report-heading">
+      <h2 id="reportTitle">Summary report</h2>
+      <button id="reportCloseBtn" class="btn small" type="button">Close</button>
+    </div>
+    <div id="reportContent"></div>
+    <button id="reportCsvBtn" class="btn small report-csv" type="button">Download CSV</button>
+  </section>
 </main>
 
 <!-- TRIP -->
@@ -49,7 +58,10 @@
     <button id="backBtn" class="icon-btn" aria-label="Back">←</button>
     <div class="bar-title">
       <strong id="tripTitle"></strong>
-      <button id="codeBtn" class="chip"></button>
+      <div class="invite-actions">
+        <button id="codeBtn" class="chip" title="Copy trip code and join link"></button>
+        <button id="shareInviteBtn" class="chip" type="button">Share invite</button>
+      </div>
     </div>
   </header>
 
@@ -61,7 +73,8 @@
   </div>
 
   <div class="toolbar">
-    <button id="imgBtn" class="btn small">📸 Save image backup</button>
+    <button id="imgBtn" class="btn small">📸 Download PNG backup</button>
+    <button id="csvBtn" class="btn small">Download CSV</button>
   </div>
 
   <div id="tableWrap" class="table-wrap"></div>
