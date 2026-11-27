@@ -16,7 +16,9 @@ h1{margin:12px 0 4px;font-size:28px} h2{margin:0 0 10px;font-size:17px}
 label{display:block;font-size:13px;color:var(--muted);margin:12px 0 6px}
 input{width:100%;padding:12px 14px;font-size:16px;border:1.5px solid var(--line);
   border-radius:12px;background:#fbfdff;color:var(--ink);outline:none}
-input:focus{border-color:var(--primary)}
+select{width:100%;padding:12px 14px;font-size:16px;border:1.5px solid var(--line);
+  border-radius:12px;background:#fbfdff;color:var(--ink);outline:none}
+input:focus,select:focus{border-color:var(--primary)}
 .card input+.btn{margin-top:10px}
 
 .btn{padding:12px 16px;font-size:15px;border:0;border-radius:12px;background:var(--primary-soft);
@@ -70,6 +72,8 @@ td .what b{font-weight:600}
 td .loc{display:block;font-size:12px;color:var(--primary);text-decoration:none;margin-top:2px}
 tfoot td{background:var(--primary-soft);font-weight:800;border:0}
 .payer{display:block;margin-top:3px;color:var(--muted);font-size:12px}
+.added-by,.split-note{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.split-note{margin-top:2px}
 .expense-actions{display:flex;gap:8px;margin-top:8px}
 .expense-actions button,.delete-flow-actions button{min-height:36px;padding:8px 12px;border:0;border-radius:10px;
   font-size:14px;font-weight:600;cursor:pointer}

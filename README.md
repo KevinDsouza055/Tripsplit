@@ -8,7 +8,8 @@ Static PWA (HTML/CSS/JS) + Supabase. No build step.
    (Friends just open the app and type a name, no email/password. Anonymous users still get a real, RLS-enforced identity.)
 3. **SQL Editor → New query →** paste all of `schema.sql` → Run.
 4. **SQL Editor → New query →** paste all of `migration_v2.sql` → Run after `schema.sql`.
-5. **Project Settings → API:** copy the Project URL and the `anon` public key into `config.js`.
+5. **SQL Editor → New query →** paste all of `migration_v3.sql` → Run after `migration_v2.sql`.
+6. **Project Settings → API:** copy the Project URL and the `anon` public key into `config.js`.
 
 ## 2. Run locally (optional)
 ```

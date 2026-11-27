@@ -106,6 +106,16 @@
     </div>
     <p id="groupEditNote" class="group-edit-note" hidden>Group expenses can't be made personal.</p>
 
+    <div id="groupFields" hidden>
+      <label for="paidBy">Paid by</label>
+      <select id="paidBy"></select>
+      <p id="formerPaidByNote" class="group-edit-note" hidden>Choose a current member to replace the former payer before saving.</p>
+
+      <label>Split between</label>
+      <div id="splitChips" class="chips"></div>
+      <p id="formerSplitNote" class="group-edit-note" hidden>Choose a current-member split to replace former participants before saving.</p>
+    </div>
+
     <label for="fLoc">Location <span class="muted">(optional)</span></label>
     <div class="row">
       <input id="fLoc" maxlength="120" placeholder="Place name or tap 📍">

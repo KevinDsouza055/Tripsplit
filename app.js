@@ -16,6 +16,13 @@ const categoryLabels = (categories, separator = " · ", escapeNames = true) =>
 
 const state = { user: null, trip: null, members: {}, memberRows: [], expenses: [], tab: "group", groupView: "people", editing: null, channel: null, report: null };
 let formCats = new Set(["Fuel"]);
+let formPaidBy = "";
+let splitAmong = new Set();
+let splitEveryone = true;
+let formerPaidByName = "";
+let formerPaidById = "";
+let formerSplitIds = new Set();
+let splitTouched = false;
 let reportRequest = 0;
 
 /* ---------- helpers ---------- */
@@ -176,7 +183,8 @@ function renderTripReport(report) {
         <article class="report-expense">
           <div class="report-expense-top"><span>${esc(dFmt(e.created_at))} · ${e.type === "group" ? "Group" : "Personal"}</span><b>${inrPaise(toPaise(e.amount))}</b></div>
           <div><strong>${categoryLabels(e.categories)}</strong>${e.cause ? ` · ${esc(e.cause)}` : ""}</div>
-          <small>${e.type === "group" ? `Paid by ${esc(members[e.user_id] || "Former member")}` : "Personal (you)"}${e.location ? ` · ${esc(e.location)}` : ""}</small>
+          <small>${e.type === "group" ? `Paid by ${esc(members[e.paid_by] || "Former member")}` : `Paid by ${esc(members[e.paid_by] || "You")}`}${e.user_id !== e.paid_by ? ` · added by ${esc(members[e.user_id] || "Former member")}` : ""}</small>
+          ${e.type === "group" && Array.isArray(e.split_among) ? `<small class="report-split">${splitSummary(e, members)}</small>` : ""}
         </article>`).join("") : `<div class="empty">No expenses yet.</div>`}
     </section>
     <p class="muted">${groupExpenses.length} group entries · ${expenses.length - groupExpenses.length} personal entries</p>`;
@@ -246,6 +254,7 @@ async function load() {
   if (m.error || e.error || requests.error || approvals.error) {
     return toast((m.error || e.error || requests.error || approvals.error).message);
   }
+  const previousMembers = state.members;
   state.memberRows = m.data;
   state.members = Object.fromEntries(m.data.map((x) => [x.user_id, x.display_name]));
   const approvalsByExpense = new Map();
@@ -275,6 +284,7 @@ async function load() {
       },
     };
   });
+  if (!$("#sheet").hidden) refreshGroupMemberFields(previousMembers);
   render();
 }
 
@@ -299,18 +309,39 @@ function calculateStats(expenses, members) {
   const g = expenses.filter((e) => e.type === "group");
   const total = g.reduce((s, e) => s + toPaise(e.amount), 0);
   const paid = {};
-  Object.keys(members).forEach((id) => (paid[id] = 0));
-  g.forEach((e) => (paid[e.user_id] = (paid[e.user_id] || 0) + toPaise(e.amount)));
+  const owed = {};
+  const ensureMember = (id) => {
+    if (!id) throw new TypeError("Group expenses require valid member IDs");
+    if (!(id in paid)) paid[id] = 0;
+    if (!(id in owed)) owed[id] = 0;
+  };
+  Object.keys(members).forEach(ensureMember);
+  g.forEach((e) => {
+    ensureMember(e.paid_by);
+    paid[e.paid_by] += toPaise(e.amount);
+    const participants = [...new Set(e.split_among === null
+      ? Object.keys(members)
+      : (Array.isArray(e.split_among) ? e.split_among : []))].sort();
+    if (!participants.length) throw new TypeError("Group expenses must include at least one split member");
+    participants.forEach(ensureMember);
+    const amount = toPaise(e.amount);
+    const baseShare = Math.floor(amount / participants.length);
+    const extraPaise = amount % participants.length;
+    participants.forEach((id, index) => {
+      owed[id] += baseShare + (index < extraPaise ? 1 : 0);
+    });
+  });
   const ids = Object.keys(paid).sort();
-  const baseShare = ids.length ? Math.floor(total / ids.length) : 0;
-  const remainder = ids.length ? total % ids.length : 0;
   const personal = expenses.filter((e) => e.type === "personal")
     .reduce((s, e) => s + toPaise(e.amount), 0);
-  const rows = ids.map((id, i) => {
-    const share = baseShare + (i < remainder ? 1 : 0);
-    return { id, name: members[id] || "Former member", paid: paid[id], share, bal: paid[id] - share };
-  });
-  return { total, baseShare, remainder, personal, rows, n: ids.length };
+  const rows = ids.map((id) => ({
+    id,
+    name: members[id] || "Former member",
+    paid: paid[id],
+    owed: owed[id],
+    bal: paid[id] - owed[id],
+  }));
+  return { total, personal, rows, n: ids.length };
 }
 function stats() {
   return calculateStats(state.expenses, state.members);
@@ -388,7 +419,7 @@ function renderSummary() {
     const transfers = settle(s.rows);
     html += `<section class="bal settle-card">
       <h2>Settle up</h2>
-      <div class="bal-row"><span class="muted">Equal share (${s.n} ${s.n === 1 ? "person" : "people"})${s.remainder ? ` · ${s.remainder} extra ${s.remainder === 1 ? "paisa" : "paise"} split` : ""}</span><b>${inrPaise(s.baseShare)}</b></div>
+      <div class="bal-row"><span class="muted">Each expense is split among its selected members.</span></div>
       ${transfers.length ? transfers.map((t) => {
         const involvesMe = t.from.id === state.user.id || t.to.id === state.user.id;
         const sentence = t.from.id === state.user.id
@@ -401,6 +432,26 @@ function renderSummary() {
     </section>`;
   }
   $("#summary").innerHTML = html;
+}
+
+function splitSummary(e, members = state.members) {
+  const ids = [...new Set(Array.isArray(e.split_among) ? e.split_among : [])];
+  if (ids.length > 3) return `Split: ${ids.length} of ${Math.max(state.memberRows.length, ids.length)} people`;
+  return `Split: ${ids.map((id) => esc(members[id] || "Former member")).join(", ")}`;
+}
+
+function splitSummaryText(e) {
+  const ids = [...new Set(Array.isArray(e.split_among) ? e.split_among : [])];
+  if (ids.length > 3) return `Split: ${ids.length} of ${Math.max(state.memberRows.length, ids.length)} people`;
+  return `Split: ${ids.map((id) => state.members[id] || "Former member").join(", ")}`;
+}
+
+function payerLine(e, members = state.members) {
+  const payer = esc(members[e.paid_by] || "Former member");
+  const addedBy = e.user_id !== e.paid_by
+    ? `<small class="added-by"> · added by ${esc(members[e.user_id] || "Former member")}</small>`
+    : "";
+  return `<span class="payer">Paid by ${payer}${addedBy}</span>`;
 }
 
 function deleteStatus(e) {
@@ -433,7 +484,7 @@ function expenseActions(e) {
       ? `<button class="cancel-delete-btn" data-delete-cancel="${esc(e.id)}">Dismiss</button>` : ""}`;
 }
 
-function expenseTable(list, group, includePayer) {
+function expenseTable(list, group) {
   if (!list.length) return `<div class="empty">No ${group ? "group" : "personal"} expenses yet.<br>Tap ＋ to add one.</div>`;
   const total = list.reduce((sum, e) => sum + toPaise(e.amount), 0);
   return `<table class="expense-table">
@@ -444,10 +495,9 @@ function expenseTable(list, group, includePayer) {
           ? `<a class="loc" target="_blank" rel="noopener" href="https://maps.google.com/?q=${encodeURIComponent(e.location)}">📍 View on map</a>`
           : `<span class="loc">📍 ${esc(e.location)}</span>`)
         : "";
-      const payer = includePayer ? `<span class="payer">Paid by ${esc(state.members[e.user_id] || "Former member")}</span>` : "";
       return `<tr>
         <td><div class="when">${dFmt(e.created_at)}<br>${tFmt(e.created_at)}</div></td>
-        <td class="what"><b>${categoryLabels(e.categories)}</b><br>${esc(e.cause)}${loc}${payer}${deleteStatus(e)}
+        <td class="what"><b>${categoryLabels(e.categories)}</b><br>${esc(e.cause)}${loc}${payerLine(e)}${e.type === "group" && Array.isArray(e.split_among) ? `<small class="split-note">${splitSummary(e)}</small>` : ""}${deleteStatus(e)}
           <div class="expense-actions">${expenseActions(e)}</div>
         </td>
         <td class="amt">${inrPaise(toPaise(e.amount))}</td>
@@ -461,7 +511,7 @@ function renderTable() {
   const list = visible();
   const isG = state.tab === "group";
   if (!isG) {
-    $("#tableWrap").innerHTML = expenseTable(list, false, false);
+    $("#tableWrap").innerHTML = expenseTable(list, false);
     return;
   }
   const s = stats();
@@ -470,12 +520,12 @@ function renderTable() {
     <button data-group-view="all" class="${state.groupView === "all" ? "active" : ""}">All entries</button>
   </div>`;
   if (state.groupView === "all") {
-    $("#tableWrap").innerHTML = `${toggle}<section class="member-card">${expenseTable(list, true, true)}</section>`;
+    $("#tableWrap").innerHTML = `${toggle}<section class="member-card">${expenseTable(list, true)}</section>`;
     return;
   }
   const openAll = s.n <= 4;
   $("#tableWrap").innerHTML = toggle + s.rows.map((r) => {
-    const expenses = list.filter((e) => e.user_id === r.id);
+    const expenses = list.filter((e) => e.paid_by === r.id);
     const net = r.bal > 0
       ? `<span class="pos">gets back ${inrPaise(r.bal)}</span>`
       : r.bal < 0
@@ -485,7 +535,7 @@ function renderTable() {
       <summary><span class="member-name">${esc(r.name)}${r.id === state.user.id ? " (you)" : ""}</span>
         <span class="member-paid">Paid ${inrPaise(r.paid)}</span><span class="member-net">${net}</span>
       </summary>
-      ${expenses.length ? expenseTable(expenses, true, false) : `<div class="empty">No expenses yet</div>`}
+      ${expenses.length ? expenseTable(expenses, true) : `<div class="empty">No expenses yet</div>`}
     </details>`;
   }).join("");
 }
@@ -573,13 +623,17 @@ function downloadBlob(blob, filename) {
 function downloadCsv(expenses, members, tripName) {
   if (!expenses.length) return toast("No expenses to export");
   const rows = [
-    ["Created at", "Type", "Categories", "Description", "Paid by", "Amount (INR)", "Location"],
+    ["Created at", "Type", "Categories", "Description", "Paid by", "Added by", "Split between", "Amount (INR)", "Location"],
     ...expenses.map((e) => [
       e.created_at,
       e.type,
       categoryLabels(e.categories, " + ", false),
       e.cause,
-      e.type === "personal" ? "You" : members[e.user_id] || "Former member",
+      members[e.paid_by] || (e.type === "personal" ? "You" : "Former member"),
+      e.user_id !== e.paid_by ? members[e.user_id] || "Former member" : "",
+      e.type !== "group" ? "" : Array.isArray(e.split_among)
+        ? e.split_among.map((id) => members[id] || "Former member").join(" + ")
+        : "Everyone",
       paiseDecimal(toPaise(e.amount)),
       e.location || "",
     ]),
@@ -671,6 +725,84 @@ $("#chips").onclick = (e) => {
   renderChips();
 };
 
+function currentMemberIds() {
+  return state.memberRows.map((member) => member.user_id);
+}
+
+function renderGroupMemberFields(previousMembers = state.members) {
+  const ids = currentMemberIds();
+  const idSet = new Set(ids);
+  let removedSplitMember = false;
+  for (const id of [...splitAmong]) {
+    if (!idSet.has(id)) {
+      splitAmong.delete(id);
+      formerSplitIds.add(id);
+      removedSplitMember = true;
+    }
+  }
+  if (removedSplitMember) splitTouched = false;
+  for (const id of [...formerSplitIds]) {
+    if (idSet.has(id)) {
+      if (!splitTouched) splitAmong.add(id);
+      formerSplitIds.delete(id);
+    }
+  }
+  if (splitEveryone) splitAmong = new Set(ids);
+  if (formPaidBy && !idSet.has(formPaidBy)) {
+    formerPaidById = formPaidBy;
+    formerPaidByName = previousMembers[formPaidBy] || "Former member";
+    formPaidBy = "";
+  }
+  if (formerPaidById && idSet.has(formerPaidById) && !formPaidBy) {
+    formPaidBy = formerPaidById;
+    formerPaidById = "";
+    formerPaidByName = "";
+  }
+
+  $("#paidBy").innerHTML = `<option value="">${formerPaidByName ? `Former payer: ${esc(formerPaidByName)} — choose a member` : "Choose a member"}</option>`
+    + state.memberRows.map((member) => `<option value="${esc(member.user_id)}">${esc(member.display_name)}${member.user_id === state.user.id ? " (you)" : ""}</option>`).join("");
+  $("#paidBy").value = idSet.has(formPaidBy) ? formPaidBy : "";
+  $("#formerPaidByNote").hidden = !formerPaidByName;
+  $("#splitChips").innerHTML = `<button type="button" data-split-everyone class="${splitEveryone ? "on" : ""}" aria-pressed="${splitEveryone}">Everyone</button>`
+    + state.memberRows.map((member) => {
+      const selected = splitAmong.has(member.user_id);
+      return `<button type="button" data-split-member="${esc(member.user_id)}" class="${selected ? "on" : ""}" aria-pressed="${selected}">${esc(member.display_name)}${member.user_id === state.user.id ? " (you)" : ""}</button>`;
+    }).join("");
+  $("#formerSplitNote").hidden = !formerSplitIds.size;
+  updateGroupFieldsVisibility();
+}
+
+function updateGroupFieldsVisibility() {
+  $("#groupFields").hidden = !$("#tGroup").checked;
+}
+
+$("#paidBy").onchange = () => {
+  formPaidBy = $("#paidBy").value;
+  formerPaidById = "";
+  formerPaidByName = "";
+  $("#formerPaidByNote").hidden = true;
+};
+$("#splitChips").onclick = (event) => {
+  const everyone = event.target.closest("[data-split-everyone]");
+  const member = event.target.closest("[data-split-member]");
+  if (!everyone && !member) return;
+  if (everyone) {
+    splitEveryone = !splitEveryone;
+    splitAmong = splitEveryone ? new Set(currentMemberIds()) : new Set();
+  } else {
+    const id = member.dataset.splitMember;
+    if (splitAmong.has(id)) splitAmong.delete(id);
+    else splitAmong.add(id);
+    const ids = currentMemberIds();
+    splitEveryone = ids.length > 0 && ids.every((memberId) => splitAmong.has(memberId));
+  }
+  splitTouched = true;
+  formerSplitIds.clear();
+  renderGroupMemberFields();
+};
+$("#tGroup").onchange = updateGroupFieldsVisibility;
+$("#tPersonal").onchange = updateGroupFieldsVisibility;
+
 function openSheet(exp) {
   state.editing = exp ? exp.id : null;
   $("#sheetTitle").textContent = exp ? "Edit expense" : "Add expense";
@@ -683,11 +815,29 @@ function openSheet(exp) {
     : ["Fuel"]);
   if (!formCats.size) formCats.add("Fuel");
   const type = exp ? exp.type : state.tab;
+  const memberIds = currentMemberIds();
+  const memberIdSet = new Set(memberIds);
+  const savedPayer = exp?.paid_by || state.user.id;
+  formPaidBy = memberIdSet.has(savedPayer) ? savedPayer : "";
+  formerPaidById = formPaidBy ? "" : savedPayer;
+  formerPaidByName = formPaidBy ? "" : (state.members[savedPayer] || "Former member");
+  formerSplitIds = new Set();
+  splitTouched = false;
+  if (exp?.type === "group" && Array.isArray(exp.split_among)) {
+    splitAmong = new Set(exp.split_among.filter((id) => memberIdSet.has(id)));
+    formerSplitIds = new Set(exp.split_among.filter((id) => !memberIdSet.has(id)));
+    splitEveryone = !formerSplitIds.size && memberIds.length > 0
+      && memberIds.every((id) => splitAmong.has(id));
+  } else {
+    splitAmong = new Set(memberIds);
+    splitEveryone = true;
+  }
   const lockType = !!exp && exp.type === "group";
   $("#tGroup").checked = type === "group"; $("#tPersonal").checked = type === "personal";
   $("#tGroup").disabled = lockType; $("#tPersonal").disabled = lockType;
   $("#groupEditNote").hidden = !lockType;
   renderChips();
+  renderGroupMemberFields();
   $("#sheet").hidden = false;
   setTimeout(() => $("#fAmount").focus(), 50);
 }
@@ -709,15 +859,33 @@ $("#locBtn").onclick = () => {
 $("#form").onsubmit = async (ev) => {
   ev.preventDefault();
   if (!formCats.size) return toast("Select at least one category");
-  const amount = parseFloat($("#fAmount").value);
-  if (!(amount > 0)) return toast("Enter a valid amount");
+  const amountText = $("#fAmount").value.trim();
+  const amountMatch = /^(\d+)(?:\.(\d{1,2}))?$/.exec(amountText);
+  if (!amountMatch) return toast("Enter a valid amount");
+  const amountPaise = Number(amountMatch[1]) * 100 + Number((amountMatch[2] || "").padEnd(2, "0"));
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return toast("Enter a valid amount");
+  const type = document.querySelector("input[name=ftype]:checked").value;
   const row = {
-    amount,
+    amount: paiseDecimal(amountPaise),
     cause: $("#fCause").value.trim(),
     categories: Array.from(formCats),
-    type: document.querySelector("input[name=ftype]:checked").value,
+    type,
     location: $("#fLoc").value.trim() || null,
   };
+  if (type === "group") {
+    const memberIds = [...new Set(currentMemberIds())];
+    const memberIdSet = new Set(memberIds);
+    if (!memberIdSet.has(formPaidBy)) return toast("Choose a current member who paid");
+    if (formerPaidById) return toast("Choose a current member to replace the former payer");
+    if (formerSplitIds.size) return toast("Choose a current-member split to replace former participants");
+    const participants = [...new Set([...splitAmong].filter((id) => memberIdSet.has(id)))];
+    if (!participants.length) return toast("Select at least one person to split this expense");
+    row.paid_by = formPaidBy;
+    row.split_among = participants.length === memberIds.length
+      && memberIds.every((id) => participants.includes(id))
+      ? null
+      : participants;
+  }
   $("#saveBtn").disabled = true;
   const { error } = state.editing
     ? await db.from("expenses").update(row).eq("id", state.editing)
@@ -767,7 +935,7 @@ function drawBackup(ctx) {
 
   if (g) {
     ctx.fillStyle = C.ink; ctx.font = "bold 22px system-ui,sans-serif";
-    ctx.fillText(`Group total ${inrPaise(s.total)}  ·  Equal share ${inrPaise(s.baseShare)} (${s.n})${s.remainder ? ` + ${s.remainder} extra ${s.remainder === 1 ? "paisa" : "paise"}` : ""}`, P, y); y += 36;
+    ctx.fillText(`Group total ${inrPaise(s.total)}  ·  ${s.n} people in the split`, P, y); y += 36;
     ctx.fillStyle = C.ink; ctx.font = "bold 20px system-ui,sans-serif";
     ctx.fillText("Settle up", P, y); y += 28;
     const transfers = settle(s.rows);
@@ -800,18 +968,26 @@ function drawBackup(ctx) {
       ctx.font = "16px system-ui,sans-serif";
       const whatWidth = (showPayer ? X.by : X.amt - 120) - X.what - 12;
       const whatLines = wrapCategoryLines(ctx, e.categories, whatWidth);
+      if (showPayer && Array.isArray(e.split_among)) whatLines.push(splitSummaryText(e));
       if (e.deleteInfo?.status === "pending") whatLines.push("(delete pending)");
       if (e.cause) whatLines.push(fit(ctx, e.cause, whatWidth));
       if (e.location) whatLines.push("📍");
-      const rowHeight = Math.max(RH, 20 + whatLines.length * 20);
+      const payerLines = showPayer
+        ? [state.members[e.paid_by] || "Former member",
+          ...(e.user_id !== e.paid_by ? [`(added by ${state.members[e.user_id] || "Former member"})`] : [])]
+        : [];
+      const rowHeight = Math.max(RH, 20 + whatLines.length * 20, 14 + payerLines.length * 20);
       ctx.fillStyle = i % 2 ? "#f8fbff" : "#ffffff"; ctx.fillRect(P, y, W - 2 * P, rowHeight);
       ctx.fillStyle = C.muted; ctx.font = "15px system-ui,sans-serif";
       ctx.fillText(`${dFmt(e.created_at)} ${tFmt(e.created_at)}`, X.when, y + 14);
       ctx.fillStyle = C.ink; ctx.font = "16px system-ui,sans-serif";
-      whatLines.forEach((line, lineIndex) => ctx.fillText(line, X.what, y + 8 + lineIndex * 20));
+      whatLines.forEach((line, lineIndex) => {
+        ctx.fillStyle = line.startsWith("Split:") || line === "(delete pending)" ? C.muted : C.ink;
+        ctx.fillText(line, X.what, y + 8 + lineIndex * 20);
+      });
       if (showPayer) {
         ctx.fillStyle = C.muted;
-        ctx.fillText(fit(ctx, state.members[e.user_id] || "Former member", 200), X.by, y + 13);
+        payerLines.forEach((line, lineIndex) => ctx.fillText(fit(ctx, line, 290), X.by, y + 13 + lineIndex * 20));
       }
       ctx.fillStyle = C.ink; ctx.font = "bold 17px system-ui,sans-serif";
       ctx.textAlign = "right"; ctx.fillText(inrPaise(toPaise(e.amount)), X.amt, y + 13); ctx.textAlign = "left";
@@ -827,12 +1003,12 @@ function drawBackup(ctx) {
 
   if (g && state.groupView === "people") {
     s.rows.forEach((r) => {
-      const entries = list.filter((e) => e.user_id === r.id);
+      const entries = list.filter((e) => e.paid_by === r.id);
       const balance = r.bal > 0 ? `gets back ${inrPaise(r.bal)}` : r.bal < 0 ? `owes ${inrPaise(-r.bal)}` : "settled";
       ctx.fillStyle = C.ink; ctx.font = "bold 20px system-ui,sans-serif";
       ctx.fillText(fit(ctx, `${r.name}${r.id === state.user.id ? " (you)" : ""} · Paid ${inrPaise(r.paid)} · ${balance}`, W - 2 * P), P, y);
       y += 30;
-      if (entries.length) drawTable(entries, false, "SUBTOTAL");
+      if (entries.length) drawTable(entries, true, "SUBTOTAL");
       else {
         ctx.fillStyle = C.muted; ctx.font = "17px system-ui,sans-serif";
         ctx.fillText("No expenses yet", P + 12, y); y += 30;
