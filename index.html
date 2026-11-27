@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#eef4ff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>TripSplit</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="offline" hidden>You're offline. Changes need internet.</div>
+
+<!-- HOME -->
+<main id="home" class="screen">
+  <h1>🏍️ TripSplit</h1>
+  <p class="muted">Track trip expenses with your friends. Live, shared, simple.</p>
+
+  <section class="card">
+    <label for="myName">Your name</label>
+    <input id="myName" maxlength="30" placeholder="e.g. Kevin" autocomplete="nickname">
+  </section>
+
+  <section class="card">
+    <h2>Start a new trip</h2>
+    <input id="newTrip" maxlength="60" placeholder="Trip name (e.g. Goa Ride)">
+    <button id="createBtn" class="btn primary">Create trip</button>
+  </section>
+
+  <section class="card">
+    <h2>Join with a code</h2>
+    <input id="joinCode" maxlength="6" placeholder="6-letter code" autocapitalize="characters" autocomplete="off">
+    <button id="joinBtn" class="btn">Join trip</button>
+  </section>
+
+  <section id="myTripsWrap" hidden>
+    <h2>My trips</h2>
+    <div id="tripList"></div>
+  </section>
+</main>
+
+<!-- TRIP -->
+<main id="trip" class="screen" hidden>
+  <header class="bar">
+    <button id="backBtn" class="icon-btn" aria-label="Back">←</button>
+    <div class="bar-title">
+      <strong id="tripTitle"></strong>
+      <button id="codeBtn" class="chip"></button>
+    </div>
+  </header>
+
+  <section id="summary"></section>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" data-tab="group" role="tab">👥 Group</button>
+    <button class="tab" data-tab="personal" role="tab">🙋 Personal</button>
+  </div>
+
+  <div class="toolbar">
+    <button id="imgBtn" class="btn small">📸 Save image backup</button>
+  </div>
+
+  <div id="tableWrap" class="table-wrap"></div>
+
+  <button id="leaveBtn" class="link-btn">Leave this trip</button>
+  <button id="fab" class="fab" aria-label="Add expense">＋</button>
+</main>
+
+<!-- ADD / EDIT SHEET -->
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bg"></div>
+  <form id="form" class="sheet-body" autocomplete="off">
+    <h2 id="sheetTitle">Add expense</h2>
+
+    <label for="fAmount">Amount (₹)</label>
+    <input id="fAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required placeholder="400">
+
+    <label>Category</label>
+    <div id="chips" class="chips"></div>
+
+    <label for="fCause">Cause / note</label>
+    <input id="fCause" maxlength="120" placeholder="e.g. Petrol at Lonavala">
+
+    <label>Type</label>
+    <div class="seg">
+      <input type="radio" name="ftype" id="tGroup" value="group" checked><label for="tGroup">👥 Group</label>
+      <input type="radio" name="ftype" id="tPersonal" value="personal"><label for="tPersonal">🙋 Personal</label>
+    </div>
+
+    <label for="fLoc">Location <span class="muted">(optional)</span></label>
+    <div class="row">
+      <input id="fLoc" maxlength="120" placeholder="Place name or tap 📍">
+      <button type="button" id="locBtn" class="btn small" aria-label="Use my location">📍</button>
+    </div>
+
+    <div class="row end">
+      <button type="button" id="cancelBtn" class="btn">Cancel</button>
+      <button type="submit" id="saveBtn" class="btn primary">Save</button>
+    </div>
+  </form>
+</div>
+
+<div id="toast" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
