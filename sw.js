@@ -1,4 +1,4 @@
-const CACHE = "tripsplit-v1";
+const CACHE = "tripsplit-v2";
 const SHELL = ["./", "index.html", "style.css", "app.js", "config.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png"];
 

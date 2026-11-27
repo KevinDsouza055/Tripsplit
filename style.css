@@ -46,6 +46,10 @@ input:focus{border-color:var(--primary)}
 .bal-row{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
 .bal-row:last-child{border:0}
 .pos{color:var(--mint-ink);font-weight:600} .neg{color:var(--rose-ink);font-weight:600}
+.settle-card h2{margin:8px 0 2px}
+.settle-row{padding:9px 0;border-bottom:1px solid var(--line);font-size:15px;font-weight:600}
+.settle-row:last-child{border:0}
+.settle-row.mine{color:var(--primary)}
 
 .tabs{display:flex;gap:8px;margin:16px 0 8px}
 .tab{flex:1;padding:11px;border:0;border-radius:12px;background:var(--card);color:var(--muted);
@@ -53,20 +57,44 @@ input:focus{border-color:var(--primary)}
 .tab.active{background:var(--primary);color:#fff}
 .toolbar{display:flex;justify-content:flex-end;margin-bottom:8px}
 
-.table-wrap{background:var(--card);border-radius:var(--radius);overflow-x:auto;
-  box-shadow:0 2px 10px rgba(60,90,150,.07)}
-table{width:100%;border-collapse:collapse;font-size:14px}
+.table-wrap{border-radius:var(--radius)}
+table{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}
 th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:10px 10px;
   background:#f8fbff;border-bottom:1px solid var(--line);white-space:nowrap}
 td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
 td.amt,th.amt{text-align:right;white-space:nowrap;font-weight:700}
+th:first-child,td:first-child{width:72px}
+th.amt,td.amt{width:76px}
 td .when{white-space:nowrap;font-size:12px;color:var(--muted)}
 td .what b{font-weight:600}
 td .loc{display:block;font-size:12px;color:var(--primary);text-decoration:none;margin-top:2px}
-td .by{font-size:12px;color:var(--muted)}
 tfoot td{background:var(--primary-soft);font-weight:800;border:0}
-.acts{white-space:nowrap}
-.acts button{border:0;background:none;font-size:16px;padding:4px;cursor:pointer}
+.payer{display:block;margin-top:3px;color:var(--muted);font-size:12px}
+.expense-actions{display:flex;gap:8px;margin-top:8px}
+.expense-actions button{min-height:36px;padding:8px 12px;border:0;border-radius:10px;
+  font-size:14px;font-weight:600;cursor:pointer}
+.edit-btn{background:var(--primary-soft);color:var(--primary)}
+.delete-btn{background:var(--rose);color:var(--rose-ink)}
+.view-switch{display:flex;gap:8px;margin:0 0 10px}
+.view-switch button{flex:1;min-height:40px;border:0;border-radius:12px;background:var(--card);
+  color:var(--muted);font-weight:600;font-size:14px;cursor:pointer}
+.view-switch button.active{background:var(--primary);color:#fff}
+.member-card{background:var(--card);border-radius:var(--radius);margin:10px 0;
+  box-shadow:0 2px 10px rgba(60,90,150,.07);overflow:hidden}
+.member-card summary{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;
+  padding:13px 14px;cursor:pointer;list-style:none}
+.member-card summary::-webkit-details-marker{display:none}
+.member-card summary:after{content:"▾";margin-left:auto;color:var(--muted)}
+.member-card:not([open]) summary:after{content:"▸"}
+.member-name{font-weight:700}
+.member-paid,.member-net{font-size:13px}
+.member-paid{color:var(--muted)}
+.member-card .empty{padding:18px 12px}
+.member-card table{border-radius:0;box-shadow:none}
+.member-card> .expense-table{border-top:1px solid var(--line)}
+.member-card .expense-table th,.member-card .expense-table td{padding-left:8px;padding-right:8px}
+.table-wrap> .expense-table{background:var(--card);border-radius:var(--radius);
+  box-shadow:0 2px 10px rgba(60,90,150,.07)}
 .empty{padding:28px 16px;text-align:center;color:var(--muted)}
 
 .fab{position:fixed;right:max(18px,calc(50% - 302px));bottom:calc(20px + env(safe-area-inset-bottom));
