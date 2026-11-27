@@ -65,6 +65,7 @@
     </div>
   </header>
 
+  <section id="membersWrap"></section>
   <section id="summary"></section>
 
   <div class="tabs" role="tablist">
@@ -92,7 +93,7 @@
     <label for="fAmount">Amount (₹)</label>
     <input id="fAmount" type="number" inputmode="decimal" step="0.01" min="0.01" required placeholder="400">
 
-    <label>Category</label>
+    <label>Categories <span class="muted">(select one or more)</span></label>
     <div id="chips" class="chips"></div>
 
     <label for="fCause">Cause / note</label>
@@ -103,6 +104,7 @@
       <input type="radio" name="ftype" id="tGroup" value="group" checked><label for="tGroup">👥 Group</label>
       <input type="radio" name="ftype" id="tPersonal" value="personal"><label for="tPersonal">🙋 Personal</label>
     </div>
+    <p id="groupEditNote" class="group-edit-note" hidden>Group expenses can't be made personal.</p>
 
     <label for="fLoc">Location <span class="muted">(optional)</span></label>
     <div class="row">

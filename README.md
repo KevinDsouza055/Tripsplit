@@ -7,7 +7,8 @@ Static PWA (HTML/CSS/JS) + Supabase. No build step.
 2. **Authentication → Sign In / Providers → enable "Allow anonymous sign-ins".**
    (Friends just open the app and type a name, no email/password. Anonymous users still get a real, RLS-enforced identity.)
 3. **SQL Editor → New query →** paste all of `schema.sql` → Run.
-4. **Project Settings → API:** copy the Project URL and the `anon` public key into `config.js`.
+4. **SQL Editor → New query →** paste all of `migration_v2.sql` → Run after `schema.sql`.
+5. **Project Settings → API:** copy the Project URL and the `anon` public key into `config.js`.
 
 ## 2. Run locally (optional)
 ```
@@ -24,11 +25,12 @@ Pick one, all free:
 ## 4. Use it
 1. Open the URL on your phone → enter your name → **Create trip**.
 2. Tap **Copy invite** (the Code chip) or **Share invite**. Friends open the link, enter a name, and tap Join.
-3. Tap ＋ to add expenses (amount, category, cause, Group/Personal, optional 📍 location). Time is stamped by the server.
+3. Tap ＋ to add expenses (amount, one or more categories, cause, Group/Personal, optional 📍 location). Time is stamped by the server.
 4. **Install:** Android Chrome → ⋮ → Install app. iPhone Safari → Share → Add to Home Screen.
 5. On the home screen, choose **Enter**, **Report**, or **Leave** for a saved trip. Leaving removes your membership; shared trip data remains for other members, and you can rejoin with its code.
 6. **Download PNG backup** saves the current tab (Group or Personal) as a PNG. **Download CSV** saves all expense rows visible to your account for use in a spreadsheet.
-7. A trip's **Report** shows group totals, settlement, category totals, and visible expense details. Personal expenses remain private; the report includes only your own personal entries.
+7. A trip's **Report** shows group totals, settlement, category-tag counts, and visible expense details. Personal expenses remain private; the report includes only your own personal entries.
+8. Deleting a group expense sends a request for all current members to approve. Personal expenses can still be deleted directly.
 
 ## Security model
 - Every table has Row Level Security. Only trip members can read a trip's data.

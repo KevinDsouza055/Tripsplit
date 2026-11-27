@@ -9,9 +9,13 @@ const CATS = [
   ["Repair", "🔧"], ["Tickets", "🎟️"], ["Other", "🧾"],
 ];
 const icon = (c) => (CATS.find((x) => x[0] === c) || ["", "🧾"])[1];
+const categoryLabels = (categories, separator = " · ", escapeNames = true) =>
+  (Array.isArray(categories) ? categories : [])
+    .map((category) => `${icon(category)} ${escapeNames ? esc(category) : String(category)}`)
+    .join(separator);
 
-const state = { user: null, trip: null, members: {}, expenses: [], tab: "group", groupView: "people", editing: null, channel: null, report: null };
-let formCat = "Fuel";
+const state = { user: null, trip: null, members: {}, memberRows: [], expenses: [], tab: "group", groupView: "people", editing: null, channel: null, report: null };
+let formCats = new Set(["Fuel"]);
 let reportRequest = 0;
 
 /* ---------- helpers ---------- */
@@ -45,6 +49,12 @@ async function init() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   const syncOnline = () => ($("#offline").hidden = navigator.onLine);
   addEventListener("online", syncOnline); addEventListener("offline", syncOnline); syncOnline();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.trip) load();
+  });
+  addEventListener("focus", () => {
+    if (state.trip) load();
+  });
 
   $("#myName").value = localStorage.getItem("ts_name") || "";
   const urlCode = new URLSearchParams(location.search).get("code");
@@ -73,7 +83,7 @@ async function init() {
 
 /* ---------- home ---------- */
 async function loadTrips() {
-  const { data, error } = await db.from("trips").select("id,name,code,created_at").order("created_at", { ascending: false });
+  const { data, error } = await db.from("trips").select("id,name,code,created_at,created_by").order("created_at", { ascending: false });
   if (error) return toast(error.message);
   $("#myTripsWrap").hidden = !data.length;
   $("#tripList").innerHTML = data.map((t) =>
@@ -134,7 +144,9 @@ function renderTripReport(report) {
   const s = calculateStats(expenses, members);
   const groupExpenses = expenses.filter((e) => e.type === "group");
   const categories = {};
-  expenses.forEach((e) => { categories[e.category] = (categories[e.category] || 0) + toPaise(e.amount); });
+  expenses.forEach((e) => (e.categories || []).forEach((category) => {
+    categories[category] = (categories[category] || 0) + 1;
+  }));
   const transfers = settle(s.rows);
   const settlementHtml = transfers.length
     ? transfers.map((t) => {
@@ -153,17 +165,17 @@ function renderTripReport(report) {
     </div>
     <p class="muted privacy-note">Personal expenses are private. This report includes only your own personal entries.</p>
     <section class="report-section"><h3>Settle up</h3>${settlementHtml}</section>
-    <section class="report-section"><h3>By category</h3>
+    <section class="report-section"><h3>Category tags</h3>
       ${Object.keys(categories).length
-        ? Object.entries(categories).sort((a, b) => b[1] - a[1]).map(([category, amount]) =>
-          `<div class="report-line"><span>${esc(category)}</span><b>${inrPaise(amount)}</b></div>`).join("")
+        ? Object.entries(categories).sort((a, b) => b[1] - a[1]).map(([category, count]) =>
+          `<div class="report-line"><span>${categoryLabels([category])}</span><b>${count} ${count === 1 ? "entry" : "entries"}</b></div>`).join("")
         : `<div class="muted">No expenses yet.</div>`}
     </section>
     <section class="report-section"><h3>All visible entries (${expenses.length})</h3>
       ${expenses.length ? expenses.map((e) => `
         <article class="report-expense">
           <div class="report-expense-top"><span>${esc(dFmt(e.created_at))} · ${e.type === "group" ? "Group" : "Personal"}</span><b>${inrPaise(toPaise(e.amount))}</b></div>
-          <div><strong>${esc(e.category)}</strong>${e.cause ? ` · ${esc(e.cause)}` : ""}</div>
+          <div><strong>${categoryLabels(e.categories)}</strong>${e.cause ? ` · ${esc(e.cause)}` : ""}</div>
           <small>${e.type === "group" ? `Paid by ${esc(members[e.user_id] || "Former member")}` : "Personal (you)"}${e.location ? ` · ${esc(e.location)}` : ""}</small>
         </article>`).join("") : `<div class="empty">No expenses yet.</div>`}
     </section>
@@ -224,24 +236,62 @@ function closeTrip() {
 
 async function load() {
   const id = state.trip.id;
-  const [m, e] = await Promise.all([
-    db.from("members").select("user_id,display_name").eq("trip_id", id),
+  const [m, e, requests, approvals] = await Promise.all([
+    db.from("members").select("user_id,display_name,joined_at").eq("trip_id", id),
     db.from("expenses").select("*").eq("trip_id", id).order("created_at", { ascending: false }),
+    db.from("delete_requests").select("expense_id,trip_id,requested_by,status,rejected_by,created_at").eq("trip_id", id),
+    db.from("delete_approvals").select("expense_id,trip_id,user_id,created_at").eq("trip_id", id),
   ]);
-  if (m.error || e.error) return toast((m.error || e.error).message);
+  if (!state.trip || state.trip.id !== id) return;
+  if (m.error || e.error || requests.error || approvals.error) {
+    return toast((m.error || e.error || requests.error || approvals.error).message);
+  }
+  state.memberRows = m.data;
   state.members = Object.fromEntries(m.data.map((x) => [x.user_id, x.display_name]));
-  state.expenses = e.data;
+  const approvalsByExpense = new Map();
+  approvals.data.forEach((approval) => {
+    const list = approvalsByExpense.get(approval.expense_id) || [];
+    list.push(approval.user_id);
+    approvalsByExpense.set(approval.expense_id, list);
+  });
+  const requestsByExpense = new Map(requests.data.map((request) => [request.expense_id, request]));
+  const currentMemberIds = new Set(state.memberRows.map((member) => member.user_id));
+  state.expenses = e.data.map((expense) => {
+    const request = requestsByExpense.get(expense.id);
+    if (!request) return { ...expense, deleteInfo: null };
+    const approvedIds = (approvalsByExpense.get(expense.id) || []).filter((userId) => currentMemberIds.has(userId));
+    const approved = new Set(approvedIds);
+    return {
+      ...expense,
+      deleteInfo: {
+        ...request,
+        requesterName: state.members[request.requested_by] || "Former member",
+        rejectedByName: state.members[request.rejected_by] || "Former member",
+        approvals: approvedIds.length,
+        totalMembers: state.memberRows.length,
+        waitingFor: state.memberRows.filter((member) => !approved.has(member.user_id)),
+        approvedByMe: approved.has(state.user.id),
+        requestedByMe: request.requested_by === state.user.id,
+      },
+    };
+  });
   render();
 }
 
 function subscribe() {
   if (state.channel) db.removeChannel(state.channel);
-  const reload = debounce(load, 300);
   const id = state.trip.id;
-  state.channel = db.channel("trip-" + id)
-    .on("postgres_changes", { event: "*", schema: "public", table: "expenses", filter: "trip_id=eq." + id }, reload)
-    .on("postgres_changes", { event: "*", schema: "public", table: "members", filter: "trip_id=eq." + id }, reload)
-    .subscribe();
+  const reload = debounce(() => {
+    if (state.trip && state.trip.id === id) load();
+  }, 300);
+  const channel = db.channel("trip-" + id);
+  ["expenses", "members", "delete_requests", "delete_approvals"].forEach((table) => {
+    ["INSERT", "UPDATE"].forEach((event) => {
+      channel.on("postgres_changes", { event, schema: "public", table, filter: "trip_id=eq." + id }, reload);
+    });
+    channel.on("postgres_changes", { event: "DELETE", schema: "public", table }, reload);
+  });
+  state.channel = channel.subscribe();
 }
 
 /* ---------- calculations ---------- */
@@ -290,12 +340,47 @@ function render() {
   $("#tripTitle").textContent = state.trip.name;
   $("#codeBtn").textContent = "Code: " + state.trip.code + "  ⧉";
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
-  renderSummary(); renderTable();
+  renderMembers(); renderSummary(); renderTable();
+}
+
+function renderMembers() {
+  $("#membersWrap").innerHTML = `<details class="members-card">
+    <summary>Members (${state.memberRows.length})</summary>
+    <ul>${state.memberRows.map((member) => `
+      <li><div><strong>${esc(member.display_name)}${member.user_id === state.user.id ? " (you)" : ""}</strong>
+        ${state.trip.created_by === member.user_id ? `<span class="creator-badge">Creator</span>` : ""}
+        <small>Joined ${esc(dFmt(member.joined_at))}</small>
+      </div></li>`).join("")}
+    </ul>
+  </details>`;
+}
+
+function pendingApprovalsCard() {
+  const pending = state.expenses.filter((expense) => expense.deleteInfo?.status === "pending"
+    && !expense.deleteInfo.requestedByMe && !expense.deleteInfo.approvedByMe);
+  if (!pending.length) return "";
+  return `<section class="pending-card">
+    <h2>Pending approvals (${pending.length})</h2>
+    ${pending.map((expense) => {
+      const request = expense.deleteInfo;
+      const date = new Date(expense.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+      return `<div class="pending-item">
+        <div><strong>${esc(request.requesterName)} wants to delete ${inrPaise(toPaise(expense.amount))}</strong>
+          <small>${categoryLabels(expense.categories, " + ")} · ${esc(date)}</small>
+        </div>
+        <div class="delete-flow-actions">
+          <button class="approve-delete-btn" data-delete-respond="${esc(expense.id)}" data-approve="true">Approve delete</button>
+          <button class="reject-delete-btn" data-delete-respond="${esc(expense.id)}" data-approve="false">Reject</button>
+        </div>
+      </div>`;
+    }).join("")}
+  </section>`;
 }
 
 function renderSummary() {
   const s = stats();
-  let html = `<div class="stats">
+  let html = state.tab === "group" ? pendingApprovalsCard() : "";
+  html += `<div class="stats">
     <div class="stat"><small>Group total</small><b>${inrPaise(s.total)}</b></div>
     <div class="stat mint"><small>My personal</small><b>${inrPaise(s.personal)}</b></div>
   </div>`;
@@ -318,6 +403,36 @@ function renderSummary() {
   $("#summary").innerHTML = html;
 }
 
+function deleteStatus(e) {
+  const info = e.deleteInfo;
+  if (!info) return "";
+  if (info.status === "pending") {
+    const waiting = info.waitingFor.map((member) => esc(member.display_name)).join(", ");
+    return `<div class="delete-status pending-delete">🕓 Delete requested by ${esc(info.requesterName)} · ${info.approvals}/${info.totalMembers} approved</div>
+      <small class="waiting-on">${waiting ? `Waiting on: ${waiting}` : "All members approved"}</small>`;
+  }
+  if (info.status === "rejected") {
+    return `<div class="delete-status rejected-delete">❌ Delete rejected by ${esc(info.rejectedByName)}</div>`;
+  }
+  return "";
+}
+
+function expenseActions(e) {
+  const info = e.deleteInfo;
+  if (e.type === "group" && info?.status === "pending") {
+    if (info.requestedByMe) {
+      return `<button class="cancel-delete-btn" data-delete-cancel="${esc(e.id)}">Cancel request</button>`;
+    }
+    if (info.approvedByMe) return `<small class="approved-note">You approved</small>`;
+    return `<button class="approve-delete-btn" data-delete-respond="${esc(e.id)}" data-approve="true">Approve delete</button>
+      <button class="reject-delete-btn" data-delete-respond="${esc(e.id)}" data-approve="false">Reject</button>`;
+  }
+  return `<button class="edit-btn" data-edit="${esc(e.id)}" aria-label="Edit expense">Edit</button>
+    <button class="delete-btn" data-del="${esc(e.id)}" aria-label="Delete expense">Delete</button>
+    ${e.type === "group" && info?.status === "rejected" && info.requestedByMe
+      ? `<button class="cancel-delete-btn" data-delete-cancel="${esc(e.id)}">Dismiss</button>` : ""}`;
+}
+
 function expenseTable(list, group, includePayer) {
   if (!list.length) return `<div class="empty">No ${group ? "group" : "personal"} expenses yet.<br>Tap ＋ to add one.</div>`;
   const total = list.reduce((sum, e) => sum + toPaise(e.amount), 0);
@@ -332,8 +447,8 @@ function expenseTable(list, group, includePayer) {
       const payer = includePayer ? `<span class="payer">Paid by ${esc(state.members[e.user_id] || "Former member")}</span>` : "";
       return `<tr>
         <td><div class="when">${dFmt(e.created_at)}<br>${tFmt(e.created_at)}</div></td>
-        <td class="what"><b>${icon(e.category)} ${esc(e.category)}</b><br>${esc(e.cause)}${loc}${payer}
-          <div class="expense-actions"><button class="edit-btn" data-edit="${esc(e.id)}" aria-label="Edit expense">Edit</button><button class="delete-btn" data-del="${esc(e.id)}" aria-label="Delete expense">Delete</button></div>
+        <td class="what"><b>${categoryLabels(e.categories)}</b><br>${esc(e.cause)}${loc}${payer}${deleteStatus(e)}
+          <div class="expense-actions">${expenseActions(e)}</div>
         </td>
         <td class="amt">${inrPaise(toPaise(e.amount))}</td>
       </tr>`;
@@ -458,11 +573,11 @@ function downloadBlob(blob, filename) {
 function downloadCsv(expenses, members, tripName) {
   if (!expenses.length) return toast("No expenses to export");
   const rows = [
-    ["Created at", "Type", "Category", "Description", "Paid by", "Amount (INR)", "Location"],
+    ["Created at", "Type", "Categories", "Description", "Paid by", "Amount (INR)", "Location"],
     ...expenses.map((e) => [
       e.created_at,
       e.type,
-      e.category,
+      categoryLabels(e.categories, " + ", false),
       e.cause,
       e.type === "personal" ? "You" : members[e.user_id] || "Former member",
       paiseDecimal(toPaise(e.amount)),
@@ -481,21 +596,57 @@ $("#reportCsvBtn").onclick = () => {
 };
 $("#reportCloseBtn").onclick = closeTripReport;
 
-$("#tableWrap").onclick = async (e) => {
+async function respondToDelete(expenseId, approve) {
+  const { error } = await db.rpc("respond_delete", { p_expense: expenseId, p_approve: approve });
+  if (error) return toast(error.message);
+  toast(approve ? "Delete approval sent" : "Delete request rejected");
+  await load();
+}
+
+async function cancelDelete(expenseId) {
+  const { error } = await db.rpc("cancel_delete", { p_expense: expenseId });
+  if (error) return toast(error.message);
+  toast("Delete request dismissed");
+  await load();
+}
+
+async function deleteExpense(expenseId) {
+  const expense = state.expenses.find((item) => item.id === expenseId);
+  if (!expense) return toast("Expense not found");
+  if (expense.type === "group") {
+    if (expense.deleteInfo?.status === "pending") return;
+    if (!confirm(`Ask everyone to approve deleting ${inrPaise(toPaise(expense.amount))}?`)) return;
+    const { error } = await db.rpc("request_delete", { p_expense: expenseId });
+    if (error) return toast(error.message);
+    toast("Delete request sent");
+    await load();
+    return;
+  }
+  if (!confirm("Delete this expense?")) return;
+  const { error } = await db.from("expenses").delete().eq("id", expenseId);
+  if (error) return toast(error.message);
+  toast("Expense deleted");
+  await load();
+}
+
+async function handleExpenseAction(e) {
   const view = e.target.closest("[data-group-view]");
   if (view) {
     state.groupView = view.dataset.groupView;
     renderTable();
     return;
   }
+  const response = e.target.closest("[data-delete-respond]");
+  if (response) return respondToDelete(response.dataset.deleteRespond, response.dataset.approve === "true");
+  const cancel = e.target.closest("[data-delete-cancel]");
+  if (cancel) return cancelDelete(cancel.dataset.deleteCancel);
   const ed = e.target.closest("[data-edit]"), de = e.target.closest("[data-del]");
   if (ed) openSheet(state.expenses.find((x) => x.id === ed.dataset.edit));
-  if (de && confirm("Delete this expense?")) {
-    const { error } = await db.from("expenses").delete().eq("id", de.dataset.del);
-    if (error) return toast(error.message);
-    load();
-  }
-};
+  if (de) return deleteExpense(de.dataset.del);
+}
+
+$("#tableWrap").onclick = handleExpenseAction;
+$("#summary").onclick = handleExpenseAction;
 
 $("#leaveBtn").onclick = async () => {
   if (!confirm("Leave this trip? Your past expenses stay in the trip.")) return;
@@ -507,11 +658,17 @@ $("#leaveBtn").onclick = async () => {
 /* ---------- add / edit sheet ---------- */
 function renderChips() {
   $("#chips").innerHTML = CATS.map(([c, i]) =>
-    `<button type="button" data-cat="${c}" class="${c === formCat ? "on" : ""}">${i} ${c}</button>`).join("");
+    `<button type="button" data-cat="${c}" class="${formCats.has(c) ? "on" : ""}" aria-pressed="${formCats.has(c)}">${i} ${c}</button>`).join("");
 }
 $("#chips").onclick = (e) => {
   const b = e.target.closest("[data-cat]"); if (!b) return;
-  formCat = b.dataset.cat; renderChips();
+  if (formCats.has(b.dataset.cat)) {
+    if (formCats.size === 1) return toast("Select at least one category");
+    formCats.delete(b.dataset.cat);
+  } else {
+    formCats.add(b.dataset.cat);
+  }
+  renderChips();
 };
 
 function openSheet(exp) {
@@ -520,9 +677,16 @@ function openSheet(exp) {
   $("#fAmount").value = exp ? exp.amount : "";
   $("#fCause").value = exp ? exp.cause : "";
   $("#fLoc").value = exp?.location || "";
-  formCat = exp ? exp.category : "Fuel";
+  const allowedCategories = new Set(CATS.map(([category]) => category));
+  formCats = new Set(exp && Array.isArray(exp.categories)
+    ? exp.categories.filter((category) => allowedCategories.has(category))
+    : ["Fuel"]);
+  if (!formCats.size) formCats.add("Fuel");
   const type = exp ? exp.type : state.tab;
+  const lockType = !!exp && exp.type === "group";
   $("#tGroup").checked = type === "group"; $("#tPersonal").checked = type === "personal";
+  $("#tGroup").disabled = lockType; $("#tPersonal").disabled = lockType;
+  $("#groupEditNote").hidden = !lockType;
   renderChips();
   $("#sheet").hidden = false;
   setTimeout(() => $("#fAmount").focus(), 50);
@@ -544,12 +708,13 @@ $("#locBtn").onclick = () => {
 
 $("#form").onsubmit = async (ev) => {
   ev.preventDefault();
+  if (!formCats.size) return toast("Select at least one category");
   const amount = parseFloat($("#fAmount").value);
   if (!(amount > 0)) return toast("Enter a valid amount");
   const row = {
     amount,
     cause: $("#fCause").value.trim(),
-    category: formCat,
+    categories: Array.from(formCats),
     type: document.querySelector("input[name=ftype]:checked").value,
     location: $("#fLoc").value.trim() || null,
   };
@@ -569,6 +734,23 @@ function fit(ctx, text, maxW) {
   if (ctx.measureText(text).width <= maxW) return text;
   while (text.length > 1 && ctx.measureText(text + "…").width > maxW) text = text.slice(0, -1);
   return text + "…";
+}
+
+function wrapCategoryLines(ctx, categories, maxW) {
+  const lines = [];
+  let line = "";
+  (Array.isArray(categories) ? categories : []).forEach((category) => {
+    const item = `${icon(category)} ${category}`;
+    const next = line ? `${line} + ${item}` : item;
+    if (line && ctx.measureText(next).width > maxW) {
+      lines.push(line + " +");
+      line = item;
+    } else {
+      line = next;
+    }
+  });
+  if (line) lines.push(line);
+  return lines;
 }
 
 function drawBackup(ctx) {
@@ -615,19 +797,25 @@ function drawBackup(ctx) {
     ctx.textAlign = "right"; ctx.fillText("AMOUNT", X.amt, y + 11); ctx.textAlign = "left";
     y += 40;
     entries.forEach((e, i) => {
-      ctx.fillStyle = i % 2 ? "#f8fbff" : "#ffffff"; ctx.fillRect(P, y, W - 2 * P, RH);
+      ctx.font = "16px system-ui,sans-serif";
+      const whatWidth = (showPayer ? X.by : X.amt - 120) - X.what - 12;
+      const whatLines = wrapCategoryLines(ctx, e.categories, whatWidth);
+      if (e.deleteInfo?.status === "pending") whatLines.push("(delete pending)");
+      if (e.cause) whatLines.push(fit(ctx, e.cause, whatWidth));
+      if (e.location) whatLines.push("📍");
+      const rowHeight = Math.max(RH, 20 + whatLines.length * 20);
+      ctx.fillStyle = i % 2 ? "#f8fbff" : "#ffffff"; ctx.fillRect(P, y, W - 2 * P, rowHeight);
       ctx.fillStyle = C.muted; ctx.font = "15px system-ui,sans-serif";
       ctx.fillText(`${dFmt(e.created_at)} ${tFmt(e.created_at)}`, X.when, y + 14);
       ctx.fillStyle = C.ink; ctx.font = "16px system-ui,sans-serif";
-      const what = `${e.category}${e.cause ? " · " + e.cause : ""}${e.location ? "  📍" : ""}`;
-      ctx.fillText(fit(ctx, what, (showPayer ? X.by : X.amt - 120) - X.what - 12), X.what, y + 13);
+      whatLines.forEach((line, lineIndex) => ctx.fillText(line, X.what, y + 8 + lineIndex * 20));
       if (showPayer) {
         ctx.fillStyle = C.muted;
         ctx.fillText(fit(ctx, state.members[e.user_id] || "Former member", 200), X.by, y + 13);
       }
       ctx.fillStyle = C.ink; ctx.font = "bold 17px system-ui,sans-serif";
       ctx.textAlign = "right"; ctx.fillText(inrPaise(toPaise(e.amount)), X.amt, y + 13); ctx.textAlign = "left";
-      y += RH;
+      y += rowHeight;
     });
     const subtotal = entries.reduce((sum, e) => sum + toPaise(e.amount), 0);
     ctx.fillStyle = C.soft; ctx.fillRect(P, y, W - 2 * P, 42);

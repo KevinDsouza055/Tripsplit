@@ -71,10 +71,34 @@ td .loc{display:block;font-size:12px;color:var(--primary);text-decoration:none;m
 tfoot td{background:var(--primary-soft);font-weight:800;border:0}
 .payer{display:block;margin-top:3px;color:var(--muted);font-size:12px}
 .expense-actions{display:flex;gap:8px;margin-top:8px}
-.expense-actions button{min-height:36px;padding:8px 12px;border:0;border-radius:10px;
+.expense-actions button,.delete-flow-actions button{min-height:36px;padding:8px 12px;border:0;border-radius:10px;
   font-size:14px;font-weight:600;cursor:pointer}
 .edit-btn{background:var(--primary-soft);color:var(--primary)}
 .delete-btn{background:var(--rose);color:var(--rose-ink)}
+.approve-delete-btn{background:var(--rose);color:var(--rose-ink)}
+.reject-delete-btn,.cancel-delete-btn{background:#f1f3f7;color:#526078}
+.delete-flow-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.delete-status{margin-top:7px;font-size:13px;font-weight:700}
+.pending-delete{color:#8a641a}
+.rejected-delete{color:var(--rose-ink)}
+.waiting-on,.approved-note{display:block;margin-top:3px;color:var(--muted);font-size:12px}
+.pending-card{background:var(--card);border-radius:var(--radius);padding:12px 14px;margin-bottom:10px;
+  box-shadow:0 2px 10px rgba(60,90,150,.07)}
+.pending-card h2{margin-bottom:4px}
+.pending-item{padding:10px 0;border-top:1px solid var(--line);font-size:14px}
+.pending-item small{display:block;margin-top:3px;color:var(--muted);font-size:12px}
+.members-card{background:var(--card);border-radius:var(--radius);margin:8px 0;
+  box-shadow:0 2px 10px rgba(60,90,150,.07);overflow:hidden}
+.members-card summary{padding:11px 14px;cursor:pointer;font-weight:700;list-style:none}
+.members-card summary::-webkit-details-marker{display:none}
+.members-card summary:after{content:"▸";float:right;color:var(--muted)}
+.members-card[open] summary:after{content:"▾"}
+.members-card ul{list-style:none;padding:0 14px 10px;margin:0}
+.members-card li{padding:8px 0;border-top:1px solid var(--line)}
+.members-card li strong{font-size:14px}
+.members-card li small{display:block;color:var(--muted);font-size:12px}
+.creator-badge{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;
+  background:var(--primary-soft);color:var(--primary);font-size:11px;font-weight:700}
 .view-switch{display:flex;gap:8px;margin:0 0 10px}
 .view-switch button{flex:1;min-height:40px;border:0;border-radius:12px;background:var(--card);
   color:var(--muted);font-weight:600;font-size:14px;cursor:pointer}
@@ -122,8 +146,10 @@ tfoot td{background:var(--primary-soft);font-weight:800;border:0}
 .chips button{border:1.5px solid var(--line);background:#fbfdff;border-radius:999px;padding:8px 12px;
   font-size:14px;cursor:pointer;color:var(--ink)}
 .chips button.on{background:var(--primary-soft);border-color:var(--primary);color:var(--primary);font-weight:700}
+.group-edit-note{margin:8px 0;color:var(--muted);font-size:12px}
 .seg{display:flex;gap:8px}
 .seg input{display:none}
+.seg input:disabled+label{opacity:.55;cursor:not-allowed}
 .seg label{flex:1;margin:0;text-align:center;padding:11px;border-radius:12px;border:1.5px solid var(--line);
   color:var(--ink);font-size:15px;cursor:pointer}
 .seg input:checked+label{background:var(--primary-soft);border-color:var(--primary);color:var(--primary);font-weight:700}
